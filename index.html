@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quiz Interativo - Perguntas de Física</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght=400;600&display=swap');
+        
+        body {
+            font-family: 'Fira Code', monospace;
+            background-color: #020203;
+            overflow: hidden;
+        }
+
+        /* Linhas horizontais animadas no estilo Cyber */
+        .cyber-bg {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            top: 0;
+            left: 0;
+            overflow: hidden;
+            z-index: 1;
+            pointer-events: none;
+        }
+        .cyber-line {
+            position: absolute;
+            height: 1px;
+            width: 100%;
+            background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.2), rgba(139, 92, 246, 0.4), rgba(56, 189, 248, 0.2), transparent);
+            animation: scan linear infinite;
+        }
+        @keyframes scan {
+            0% { transform: translateY(-10vh); }
+            100% { transform: translateY(110vh); }
+        }
+
+        /* Estilo Glassmorphism */
+        .glass-card {
+            background: rgba(10, 10, 15, 0.65);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
+        }
+
+        .door-left-clip { clip-path: polygon(0 0, 100% 0, 0 100%); }
+        .door-right-clip { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+
+        /* Estados das alternativas */
+        .opt-btn {
+            transition: all 0.2s ease;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .opt-btn:not(.disabled):hover {
+            background: rgba(56, 189, 248, 0.08);
+            border-color: rgba(56, 189, 248, 0.3);
+            transform: translateX(4px);
+        }
+        .opt-correct {
+            background: rgba(16, 185, 129, 0.15) !important;
+            border-color: rgba(16, 185, 129, 0.6) !important;
+            color: #10b981 !important;
+        }
+        .opt-wrong {
+            background: rgba(239, 68, 68, 0.15) !important;
+            border-color: rgba(239, 68, 68, 0.6) !important;
+            color: #ef4444 !important;
+        }
+    </style>
+</head>
+<body class="text-white h-screen flex items-center justify-center relative select-none">
+
+    <div class="cyber-bg" id="cyberBg"></div>
+
+    <div id="splash" class="fixed inset-0 z-50 pointer-events-none overflow-hidden">
+        <div id="door-left" class="absolute inset-0 bg-[#060609] door-left-clip transition-transform duration-[1500ms] ease-out border-b border-sky-500/20"></div>
+        <div id="door-right" class="absolute inset-0 bg-[#060609] door-right-clip transition-transform duration-[1500ms] ease-out border-t border-purple-500/20"></div>
+    </div>
+
+    <div id="edit-indicator" class="fixed top-6 left-6 hidden items-center gap-2 px-3 py-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-400 text-xs font-semibold uppercase tracking-wider z-40 animate-pulse">
+        <i data-lucide="edit-3" class="w-3.5 h-3.5"></i> Modo Edição Ativo (G)
+    </div>
+
+    <main class="w-[90%] max-w-3xl h-auto glass-card rounded-2xl p-6 md:p-10 flex flex-col justify-between relative z-10 transition-all duration-500">
+        
+        <div id="quiz-content" class="h-full flex flex-col justify-center items-center transition-opacity duration-300 my-2">
+            </div>
+
+        <div class="flex justify-between items-center mt-6 text-xs text-slate-500 w-full border-t border-white/5 pt-4">
+            <span id="quiz-counter">01 / 10</span>
+            <span class="text-[10px] tracking-wider hidden md:inline opacity-60">Pressione <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-slate-300">G</kbd> para configurar</span>
+        </div>
+    </main>
+
+    <nav class="fixed bottom-6 right-6 flex gap-2 z-40">
+        <button id="btn-prev" class="p-2 rounded-lg glass-card border border-white/10 hover:border-sky-500/40 text-slate-400 hover:text-white transition-all active:scale-95 cursor-pointer" title="Pergunta Anterior">
+            <i data-lucide="arrow-left" class="w-4 h-4 pointer-events-none"></i>
+        </button>
+        <button id="btn-next" class="p-2 rounded-lg glass-card border border-white/10 hover:border-purple-500/40 text-slate-400 hover:text-white transition-all active:scale-95 cursor-pointer" title="Próxima Pergunta">
+            <i data-lucide="arrow-right" class="w-4 h-4 pointer-events-none"></i>
+        </button>
+    </nav>
+
+    <script>
+        // Nova Configuração do Firebase fornecida por você
+        const firebaseConfig = {
+            apiKey: "AIzaSyAvPMIr6Ljwu_qe576r8xYkrh8hmkRYyFU",
+            authDomain: "perguntasfisica.firebaseapp.com",
+            databaseURL: "https://perguntasfisica-default-rtdb.firebaseio.com",
+            projectId: "perguntasfisica",
+            storageBucket: "perguntasfisica.firebasestorage.app",
+            messagingSenderId: "240301826731",
+            appId: "1:240301826731:web:c443ff8da9925ed4cacdee"
+        };
+
+        // Inicializa o Firebase
+        firebase.initializeApp(firebaseConfig);
+        const database = firebase.database();
+        
+        const quizIndexRef = database.ref('currentQuizIndex');
+        const quizContentRef = database.ref('quizQuestionsContent');
+
+        let currentQuestionIndex = 0;
+        let isEditingMode = false;
+        let selectedAnswer = null; 
+
+        // Estrutura padrão inicial para as 10 perguntas
+        const defaultQuestions = Array.from({ length: 10 }, (_, i) => ({
+            question: `Pergunta de Física número ${i + 1}? Pressione a tecla G para editar este texto.`,
+            A: "Alternativa A",
+            B: "Alternativa B",
+            C: "Alternativa C",
+            D: "Alternativa D",
+            correct: "A"
+        }));
+
+        let liveQuestions = JSON.parse(JSON.stringify(defaultQuestions));
+
+        function initCyberBackground() {
+            const bg = document.getElementById('cyberBg');
+            for(let i = 0; i < 6; i++) {
+                const line = document.createElement('div');
+                line.className = 'cyber-line';
+                line.style.top = `${Math.random() * 100}%`;
+                line.style.animationDuration = `${4 + Math.random() * 6}s`;
+                line.style.animationDelay = `${i * -1.5}s`;
+                bg.appendChild(line);
+            }
+        }
+
+        // Renderização completa da estrutura da pergunta
+        function renderQuestion() {
+            const contentArea = document.getElementById('quiz-content');
+            const data = liveQuestions[currentQuestionIndex] || defaultQuestions[0];
+            
+            contentArea.style.opacity = 0;
+            selectedAnswer = null; 
+            
+            setTimeout(() => {
+                contentArea.innerHTML = `
+                    <div class="mb-4 text-purple-400 p-3 rounded-full bg-purple-500/5 border border-purple-500/10 inline-block select-none">
+                        <i data-lucide="help-circle" class="w-8 h-8"></i>
+                    </div>
+                    
+                    <h2 class="text-lg md:text-xl font-bold tracking-tight text-white text-center mb-6 whitespace-pre-wrap w-full" data-field="question">${data.question}</h2>
+                    
+                    <div class="grid grid-cols-1 gap-3 w-full text-left">
+                        <button class="opt-btn p-3.5 rounded-xl flex items-center gap-3 text-sm font-medium text-slate-200" data-opt="A">
+                            <span class="px-2 py-0.5 rounded bg-white/10 text-xs font-bold text-sky-400 select-none">A</span>
+                            <span class="w-full whitespace-pre-wrap outline-none" data-field="A">${data.A}</span>
+                        </button>
+                        <button class="opt-btn p-3.5 rounded-xl flex items-center gap-3 text-sm font-medium text-slate-200" data-opt="B">
+                            <span class="px-2 py-0.5 rounded bg-white/10 text-xs font-bold text-sky-400 select-none">B</span>
+                            <span class="w-full whitespace-pre-wrap outline-none" data-field="B">${data.B}</span>
+                        </button>
+                        <button class="opt-btn p-3.5 rounded-xl flex items-center gap-3 text-sm font-medium text-slate-200" data-opt="C">
+                            <span class="px-2 py-0.5 rounded bg-white/10 text-xs font-bold text-sky-400 select-none">C</span>
+                            <span class="w-full whitespace-pre-wrap outline-none" data-field="C">${data.C}</span>
+                        </button>
+                        <button class="opt-btn p-3.5 rounded-xl flex items-center gap-3 text-sm font-medium text-slate-200" data-opt="D">
+                            <span class="px-2 py-0.5 rounded bg-white/10 text-xs font-bold text-sky-400 select-none">D</span>
+                            <span class="w-full whitespace-pre-wrap outline-none" data-field="D">${data.D}</span>
+                        </button>
+                    </div>
+
+                    ${isEditingMode ? `
+                        <div class="bg-amber-500/10 border border-amber-500/20 p-2 rounded flex items-center gap-2 mt-6 select-none animate-fade-in">
+                            <span class="text-[10px] text-amber-500 font-bold uppercase">Letra da Resposta Correta (A, B, C ou D):</span>
+                            <span class="text-sm text-white font-mono font-bold outline-none bg-black/40 px-3 py-0.5 rounded border border-amber-500/40 uppercase max-w-[40px] text-center" data-field="correct" contenteditable="true">${data.correct || 'A'}</span>
+                        </div>
+                    ` : ''}
+                `;
+
+                if (isEditingMode) {
+                    contentArea.querySelectorAll('[data-field]').forEach(el => {
+                        el.setAttribute('contenteditable', 'true');
+                        el.classList.add('bg-white/5', 'outline-none', 'ring-1', 'ring-amber-500/20', 'rounded', 'px-1');
+                    });
+                    contentArea.querySelectorAll('.opt-btn').forEach(btn => btn.classList.add('disabled'));
+                    bindEditEvents();
+                } else {
+                    bindQuizGameplay();
+                }
+
+                document.getElementById('quiz-counter').innerText = `${String(currentQuestionIndex + 1).padStart(2, '0')} / 10`;
+                lucide.createIcons();
+                contentArea.style.opacity = 1;
+            }, 200);
+        }
+
+        // Atualização suave de campos em tempo real para evitar conflitos de digitação
+        function softUpdateQuestion() {
+            const data = liveQuestions[currentQuestionIndex];
+            if (!data) return;
+
+            const fields = document.getElementById('quiz-content').querySelectorAll('[data-field]');
+            fields.forEach(field => {
+                if (document.activeElement !== field) {
+                    const fieldName = field.getAttribute('data-field');
+                    const remoteValue = data[fieldName] || '';
+                    if (field.innerText.trim().toUpperCase() !== remoteValue.trim().toUpperCase()) {
+                        field.innerText = remoteValue;
+                    }
+                }
+            });
+        }
+
+        // Vincula eventos de entrada para persistência de dados no nó do Firebase
+        function bindEditEvents() {
+            const fields = document.getElementById('quiz-content').querySelectorAll('[data-field]');
+            fields.forEach(field => {
+                field.addEventListener('input', (e) => {
+                    const fieldName = e.target.getAttribute('data-field');
+                    let value = e.target.innerText;
+
+                    if (fieldName === 'correct') {
+                        value = value.toUpperCase().trim().slice(0, 1); 
+                    }
+                    
+                    liveQuestions[currentQuestionIndex][fieldName] = value;
+                    quizContentRef.child(currentQuestionIndex).child(fieldName).set(value);
+                });
+            });
+        }
+
+        // Gerenciamento e feedback de clique em respostas
+        function bindQuizGameplay() {
+            const buttons = document.querySelectorAll('.opt-btn');
+            const data = liveQuestions[currentQuestionIndex];
+
+            buttons.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (selectedAnswer !== null) return; 
+
+                    selectedAnswer = btn.getAttribute('data-opt');
+                    const correctLetter = (data.correct || 'A').toUpperCase().trim();
+
+                    buttons.forEach(b => {
+                        const optionLetter = b.getAttribute('data-opt');
+                        if (optionLetter === correctLetter) {
+                            b.classList.add('opt-correct'); 
+                        }
+                        if (optionLetter === selectedAnswer && selectedAnswer !== correctLetter) {
+                            b.classList.add('opt-wrong'); 
+                        }
+                    });
+                });
+            });
+        }
+
+        function changeQuestion(direction) {
+            let nextIndex = currentQuestionIndex + direction;
+            if (nextIndex >= 0 && nextIndex < 10) {
+                quizIndexRef.set(nextIndex);
+            }
+        }
+
+        function toggleEditMode() {
+            if (!isEditingMode) {
+                const accessCode = prompt("Digite o código de acesso para configurar o Quiz:");
+                if (accessCode !== "098123") {
+                    alert("Acesso de configuração negado.");
+                    return;
+                }
+            }
+
+            isEditingMode = !isEditingMode;
+            const indicator = document.getElementById('edit-indicator');
+            
+            if (isEditingMode) {
+                indicator.classList.remove('hidden');
+                indicator.classList.add('flex');
+                document.body.classList.remove('select-none');
+            } else {
+                indicator.classList.add('hidden');
+                indicator.classList.remove('flex');
+                document.body.classList.add('select-none');
+            }
+            renderQuestion();
+        }
+
+        // Handlers de teclado nativos inteligentes
+        window.addEventListener('keydown', (e) => {
+            const activeEl = document.activeElement;
+            const isTyping = activeEl && activeEl.hasAttribute('data-field');
+
+            if (e.key === 'Escape' && isTyping) { activeEl.blur(); return; }
+            if (e.key.toLowerCase() === 'g' && !isTyping) { e.preventDefault(); toggleEditMode(); return; }
+            if (isTyping) return;
+            
+            if (e.key === 'ArrowRight') { e.preventDefault(); changeQuestion(1); }
+            else if (e.key === 'ArrowLeft') { e.preventDefault(); changeQuestion(-1); }
+        });
+
+        document.getElementById('btn-prev').addEventListener('click', (e) => { e.preventDefault(); changeQuestion(-1); });
+        document.getElementById('btn-next').addEventListener('click', (e) => { e.preventDefault(); changeQuestion(1); });
+
+        window.addEventListener('DOMContentLoaded', () => {
+            initCyberBackground();
+            lucide.createIcons();
+
+            // Escuta modificações remotas no conteúdo das questões
+            quizContentRef.on('value', (snapshot) => {
+                if (snapshot.exists()) {
+                    const data = snapshot.val();
+                    liveQuestions = liveQuestions.map((q, idx) => ({ ...q, ...data[idx] }));
+                    softUpdateQuestion(); 
+                } else {
+                    quizContentRef.set(defaultQuestions);
+                }
+            });
+
+            // Sincroniza o controle remoto do índice do Quiz
+            quizIndexRef.on('value', (snapshot) => {
+                if (snapshot.exists()) {
+                    const novoIndex = snapshot.val();
+                    if (novoIndex !== currentQuestionIndex || document.getElementById('quiz-content').style.opacity === "") {
+                        currentQuestionIndex = novoIndex;
+                        renderQuestion();
+                    }
+                } else {
+                    quizIndexRef.set(0);
+                }
+            });
+
+            // Remove a Splash Screen
+            setTimeout(() => {
+                document.getElementById('door-left').style.transform = 'translate(-100%, -100%)';
+                document.getElementById('door-right').style.transform = 'translate(100%, 100%)';
+                setTimeout(() => { document.getElementById('splash').remove(); }, 1500);
+            }, 600);
+        });
+    </script>
+</body>
+</html>
